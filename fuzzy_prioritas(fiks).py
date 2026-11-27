@@ -19,11 +19,29 @@ from scipy.stats import spearmanr, kendalltau
 FILE_PATH = "Kuisioner_Fuzzy_Jawaban_1.xlsx"
 
 # Bobot pembentuk aturan (Urgensi, Dampak, % Terdampak) -> jumlah = 1
-# Dari rata-rata alokasi poin m1..m4: (37,5 ; 22,5 ; 40) / 100
+# Dari rata-rata alokasi 100 poin oleh 4 staf bagian akademik dan kehumasan: (37,5 ; 22,5 ; 40) / 100
 BOBOT = [0.375, 0.225, 0.40]
-BOBOT_PEMBANDING = [0.40, 0.40, 0.20]     # bobot awal, dipakai sebagai pembanding
+BOBOT_PEMBANDING = [0.40, 0.40, 0.20]     # salah satu skenario pembanding sensitivitas bobot
 # Ambang indeks berbobot (0..2): rentang dibagi tiga sama besar
 AMBANG_RENDAH, AMBANG_TINGGI = 2/3, 4/3
+
+# Data validasi pakar (1 staf bagian layanan akademik perguruan tinggi; Subbab 2.2 & 3.5)
+POIN_PAKAR = {"Urgensi": 38, "Dampak": 22, "% Terdampak": 40}
+BOBOT_PAKAR = [0.38, 0.22, 0.40]
+URUTAN_PAKAR = {   # Bagian C: peringkat 1 (paling perlu ditangani lebih dulu) s.d. 4
+    "Gangguan SIA": 1,
+    "Jadwal Kuliah": 2,
+    "Info Lokasi Ruang": 3,
+    "Transparansi Nilai": 4,
+}
+UJI_ATURAN_PAKAR = [   # Bagian B: 6 kombinasi masukan (Urgensi, Dampak, % Terdampak, Pilihan Pakar)
+    ("Tinggi", "Tinggi", "Tinggi", "Tinggi"),
+    ("Sedang", "Tinggi", "Tinggi", "Tinggi"),
+    ("Tinggi", "Rendah", "Rendah", "Sedang"),
+    ("Rendah", "Tinggi", "Tinggi", "Sedang"),
+    ("Sedang", "Sedang", "Sedang", "Rendah"),
+    ("Rendah", "Sedang", "Rendah", "Rendah"),
+]
 
 # Colab: jika file belum ada, tampilkan dialog upload
 if not os.path.exists(FILE_PATH):
@@ -196,7 +214,9 @@ for nm, f in METODE.items():
 for nm in METODE:
     # skor seri (mis. Sugeno semua 85,00) diberi peringkat rata-rata (2,5), bukan 1
     hasil[f"Rank_{nm}"] = hasil[f"Skor_{nm}"].round(6).rank(ascending=False, method="average")
-hasil["Rank_Suara"] = hasil["suara_prioritas"].rank(ascending=False, method="min").astype(int)
+# Sesuai Subbab 2.8 & Tabel 9: jumlah pilihan yang sama diberi peringkat rata-rata
+hasil["Rank_Suara"] = hasil["suara_prioritas"].rank(ascending=False, method="average")
+hasil["Rank_Pakar"] = hasil.index.map(URUTAN_PAKAR)
 
 print("\n=== PENDEKATAN A: SKOR & PERINGKAT PER MASALAH ===")
 print(hasil[[c for c in hasil.columns if c.startswith(("Skor_", "Rank_"))] + ["suara_prioritas"]]
@@ -207,23 +227,27 @@ for nm, f in METODE.items():
     valid[f"Skor_{nm}"] = [f(r.urgensi, r.dampak, r.pct_terdampak) for r in valid.itertuples()]
 hasil_B = valid.groupby("masalah")[[f"Skor_{n}" for n in METODE]].mean().reindex(ringkas.index)
 for nm in METODE:
-    hasil_B[f"Rank_{nm}"] = hasil_B[f"Skor_{nm}"].rank(ascending=False, method="min").astype(int)
+    hasil_B[f"Rank_{nm}"] = hasil_B[f"Skor_{nm}"].round(6).rank(ascending=False, method="average")
 print("\n=== PENDEKATAN B: RATA-RATA SKOR RESPONDEN PER MASALAH ===")
 print(hasil_B.round(2).to_string())
 
-# %% BLOK 10 - Evaluasi: kesesuaian peringkat fuzzy vs peringkat suara responden
+# %% BLOK 10 - Evaluasi: kesesuaian peringkat fuzzy vs pilihan responden & urutan pakar
 ev = []
 for nm in METODE:
+    # scipy.stats.spearmanr & kendalltau otomatis menerapkan koreksi angka kembar (tie correction)
     rho, _ = spearmanr(hasil[f"Skor_{nm}"], hasil["suara_prioritas"])
     tau, _ = kendalltau(hasil[f"Skor_{nm}"], hasil["suara_prioritas"])
+    rho_pakar, _ = spearmanr(hasil[f"Rank_{nm}"], hasil["Rank_Pakar"])
+    tau_pakar, _ = kendalltau(hasil[f"Rank_{nm}"], hasil["Rank_Pakar"])
     rentang = hasil[f"Skor_{nm}"].max() - hasil[f"Skor_{nm}"].min()
     top1 = "Seri (skor sama)" if rentang < 1e-6 else hasil[f"Skor_{nm}"].idxmax()
     ev.append({"Metode": nm, "Spearman": rho, "Kendall": tau,
+               "Spearman_vs_Pakar": rho_pakar, "Kendall_vs_Pakar": tau_pakar,
                "Prioritas_1": top1,
                "Sesuai_Suara_Tertinggi": top1 == hasil["suara_prioritas"].idxmax(),
                "Rentang_Skor": rentang})
 eval_df = pd.DataFrame(ev).set_index("Metode")
-print("\n=== EVALUASI KESESUAIAN DENGAN SUARA RESPONDEN ===")
+print("\n=== EVALUASI KESESUAIAN DENGAN PILIHAN RESPONDEN & URUTAN PAKAR ===")
 print(eval_df.round(3).to_string())
 print("Catatan: hanya 4 alternatif, jadi korelasi peringkat bersifat indikatif.")
 
@@ -262,6 +286,18 @@ plt.axvline(infer_tsukamoto(r.urgensi, r.dampak, r.pct_terdampak), color="#d9770
 plt.title(f"Titik Defuzzifikasi - {top}"); plt.xlabel("Skor"); plt.ylabel("μ")
 plt.legend(); plt.grid(alpha=.3); plt.tight_layout()
 plt.savefig("grafik_3_defuzzifikasi.png", dpi=150); plt.show()
+
+# Permukaan kendali Mamdani pada % terdampak = 98% (Gambar 5 pada artikel)
+grid_u = np.linspace(1, 5, 25)
+grid_d = np.linspace(1, 5, 25)
+UU, DD = np.meshgrid(grid_u, grid_d)
+ZZ = np.vectorize(lambda u_, d_: infer_mamdani(u_, d_, 98.0))(UU, DD)
+fig_surf = plt.figure(figsize=(8, 6))
+ax_surf = fig_surf.add_subplot(111, projection="3d")
+ax_surf.plot_surface(UU, DD, ZZ, cmap="viridis", edgecolor="none", alpha=0.95)
+ax_surf.set(xlabel="Urgensi", ylabel="Dampak", zlabel="Skor",
+            title="Permukaan Kendali Mamdani (% Terdampak = 98%)")
+plt.tight_layout(); plt.savefig("grafik_4_permukaan_mamdani.png", dpi=150); plt.show()
 
 # %% BLOK 12 - Sensitivitas bobot aturan (apakah peringkat berubah?)
 sens = []
@@ -319,31 +355,36 @@ data_A = [(r.urgensi, r.dampak, r.pct_terdampak) for r in ringkas.itertuples()]
 data_B = list(valid[["urgensi", "dampak", "pct_terdampak"]].itertuples(index=False, name=None))
 waktu = pd.DataFrame({
     "Waktu_A_4_masalah_ms": {n: waktu_ms(f, data_A) for n, f in METODE.items()},
-    "Waktu_B_responden_ms": {n: waktu_ms(f, data_B, 5) for n, f in METODE.items()},
+    "Waktu_B_responden_ms": {n: waktu_ms(f, data_B) for n, f in METODE.items()},
 })
 waktu["Per_kasus_ms"] = waktu["Waktu_B_responden_ms"] / len(data_B)
 waktu["x_Sugeno"] = waktu["Waktu_B_responden_ms"] / waktu.loc["Sugeno", "Waktu_B_responden_ms"]
-print("\n=== KECEPATAN KOMPUTASI ===")
+print("\n=== KECEPATAN KOMPUTASI (MEDIAN 30 ULANGAN) ===")
 print(waktu.round(3).to_string())
 
-# %% BLOK 15 - Ringkasan: metode mana yang paling baik / cepat
+# %% BLOK 15 - Ringkasan perbandingan 3 metode (Tabel 5 pada artikel)
 konsist = {}
 for nm in METODE:   # kekonsistenan peringkat Pendekatan A vs B
     konsist[nm] = spearmanr(hasil[f"Skor_{nm}"], hasil_B[f"Skor_{nm}"])[0]
 banding = pd.DataFrame({
     "Kesesuaian_vs_Suara(Spearman)": eval_df["Spearman"],
-    "Konsistensi_A_vs_B(Spearman)": pd.Series(konsist),
+    "Kesesuaian_vs_Suara(Kendall)": eval_df["Kendall"],
+    "Kesesuaian_vs_Pakar(Spearman)": eval_df["Spearman_vs_Pakar"],
+    "Kesesuaian_vs_Pakar(Kendall)": eval_df["Kendall_vs_Pakar"],
     "Daya_Pisah(rentang skor)": eval_df["Rentang_Skor"],
+    "Konsistensi_A_vs_B(Spearman)": pd.Series(konsist),
     "Waktu_ms": waktu["Waktu_B_responden_ms"],
+    "Waktu_per_kasus_ms": waktu["Per_kasus_ms"],
+    "Prioritas_1": eval_df["Prioritas_1"],
 })
 skor_peringkat = pd.DataFrame({
-    "Kesesuaian": banding.iloc[:, 0].rank(ascending=False),
-    "Konsistensi": banding.iloc[:, 1].rank(ascending=False),
-    "Daya_Pisah": banding.iloc[:, 2].rank(ascending=False),
-    "Kecepatan": banding.iloc[:, 3].rank(ascending=True),
+    "Kesesuaian": banding["Kesesuaian_vs_Suara(Spearman)"].rank(ascending=False),
+    "Konsistensi": banding["Konsistensi_A_vs_B(Spearman)"].rank(ascending=False),
+    "Daya_Pisah": banding["Daya_Pisah(rentang skor)"].rank(ascending=False),
+    "Kecepatan": banding["Waktu_ms"].rank(ascending=True),
 })
 banding["Rata2_Peringkat_Kriteria"] = skor_peringkat.mean(axis=1)
-print("\n=== PERBANDINGAN 3 METODE ===")
+print("\n=== PERBANDINGAN 3 METODE (TABEL 5) ===")
 print(banding.round(3).sort_values("Rata2_Peringkat_Kriteria").to_string())
 terbaik = banding["Rata2_Peringkat_Kriteria"].idxmin()
 tercepat = waktu["Waktu_B_responden_ms"].idxmin()
@@ -438,7 +479,83 @@ print(dz.round(2).to_string())
 print("Peringkat:"); print(dz.rank(ascending=False, method="min").astype(int).to_string())
 print("Rentang skor (daya pisah):"); print((dz.max() - dz.min()).round(2).to_string())
 
-# %% BLOK 18 - Ekspor hasil ke Excel
+# %% BLOK 18 - Validasi pakar: bobot, kewajaran aturan, dan urutan prioritas (Tabel 7, 8, 9)
+# (a) Tabel 7: Perbandingan bobot faktor menurut pakar dan model
+set_rules(BOBOT)
+rules_model_27 = dict(RULES)
+set_rules(BOBOT_PAKAR)
+rules_pakar_27 = dict(RULES)
+perubahan_27_aturan = sum(rules_model_27[k] != rules_pakar_27[k] for k in rules_model_27)
+set_rules(BOBOT)
+
+validasi_bobot_df = pd.DataFrame({
+    "Faktor": ["Urgensi", "Dampak", "% Terdampak", "Total"],
+    "Poin_Pakar": [POIN_PAKAR["Urgensi"], POIN_PAKAR["Dampak"], POIN_PAKAR["% Terdampak"], sum(POIN_PAKAR.values())],
+    "Bobot_Pakar": BOBOT_PAKAR + [sum(BOBOT_PAKAR)],
+    "Bobot_Model": BOBOT + [sum(BOBOT)],
+})
+validasi_bobot_df["Selisih_Abs"] = (validasi_bobot_df["Bobot_Pakar"] - validasi_bobot_df["Bobot_Model"]).abs()
+print("\n=== VALIDASI PAKAR A: BOBOT FAKTOR (TABEL 7) ===")
+print(validasi_bobot_df.round(3).to_string(index=False))
+print(f"Perubahan konsekuen dari 27 aturan jika memakai bobot pakar: {perubahan_27_aturan} aturan")
+
+# (b) Tabel 8: Kewajaran 6 kombinasi aturan menurut pakar & uji pengaruh perbedaan aturan
+kat_idx = {k: i for i, k in enumerate(KATS)}
+uji_rows = []
+for no, (u_k, d_k, p_k, pakar_k) in enumerate(UJI_ATURAN_PAKAR, start=1):
+    idx_3 = (kat_idx[u_k], kat_idx[d_k], kat_idx[p_k])
+    model_k = KATS[rules_model_27[idx_3]]
+    uji_rows.append({
+        "No": no,
+        "Kombinasi(U,D,P)": f"{u_k[0]}, {d_k[0]}, {p_k[0]}",
+        "Model": model_k,
+        "Pakar": pakar_k,
+        "Sesuai": "Ya" if model_k == pakar_k else "Tidak",
+    })
+validasi_aturan_df = pd.DataFrame(uji_rows)
+persen_sesuai_aturan = (validasi_aturan_df["Sesuai"] == "Ya").mean() * 100
+
+# Periksa pengaruh penggantian setiap aturan yang berbeda dengan pilihan pakar
+selisih_skor_uji = {}
+for u_k, d_k, p_k, pakar_k in UJI_ATURAN_PAKAR:
+    idx_3 = (kat_idx[u_k], kat_idx[d_k], kat_idx[p_k])
+    if KATS[rules_model_27[idx_3]] != pakar_k:
+        set_rules(BOBOT)
+        RULES[idx_3] = kat_idx[pakar_k]
+        for nm, f in METODE.items():
+            skor_uji = pd.Series({m: f(r.urgensi, r.dampak, r.pct_terdampak) for m, r in ringkas.iterrows()})
+            selisih_skor_uji[nm] = float((skor_uji - hasil[f"Skor_{nm}"]).abs().max())
+set_rules(BOBOT)
+
+print("\n=== VALIDASI PAKAR B: KEWAJARAN 6 ATURAN (TABEL 8) ===")
+print(validasi_aturan_df.to_string(index=False))
+print(f"Kesesuaian aturan dengan pakar: {(validasi_aturan_df['Sesuai'] == 'Ya').sum()}/{len(validasi_aturan_df)} ({persen_sesuai_aturan:.1f}%)")
+if selisih_skor_uji:
+    print("Selisih skor maks saat aturan berbeda diganti pilihan pakar:", selisih_skor_uji)
+
+# (c) Tabel 9: Perbandingan peringkat pakar, mahasiswa, Model A, dan Model B
+urutan_baris_t9 = ["Gangguan SIA", "Jadwal Kuliah", "Info Lokasi Ruang", "Transparansi Nilai"]
+rank_model_A = out["Rata2_Rank"].reindex(ringkas.index).rank(ascending=True, method="average")
+rank_model_B = hasil_B[[f"Rank_{n}" for n in METODE]].mean(axis=1).rank(ascending=True, method="average")
+
+peringkat_pakar_df = pd.DataFrame({
+    "Pakar": pd.Series(URUTAN_PAKAR),
+    "Mahasiswa": hasil["Rank_Suara"],
+    "Model_A": rank_model_A,
+    "Model_B": rank_model_B,
+}).reindex(urutan_baris_t9)
+
+kor_pakar = pd.DataFrame(index=["Spearman vs pakar", "Kendall vs pakar"], columns=peringkat_pakar_df.columns, dtype=object)
+kor_pakar["Pakar"] = "—"
+for kol in ["Mahasiswa", "Model_A", "Model_B"]:
+    kor_pakar.loc["Spearman vs pakar", kol] = round(float(spearmanr(peringkat_pakar_df["Pakar"], peringkat_pakar_df[kol])[0]), 3)
+    kor_pakar.loc["Kendall vs pakar", kol] = round(float(kendalltau(peringkat_pakar_df["Pakar"], peringkat_pakar_df[kol])[0]), 3)
+
+tabel_9_df = pd.concat([peringkat_pakar_df.round(2), kor_pakar])
+print("\n=== VALIDASI PAKAR C: PERINGKAT PAKAR, MAHASISWA, & MODEL (TABEL 9) ===")
+print(tabel_9_df.to_string())
+
+# %% BLOK 19 - Ekspor hasil ke Excel
 with pd.ExcelWriter("Hasil_Komparasi_Fuzzy.xlsx") as w:
     dz.round(3).to_excel(w, sheet_name="Varian_Defuzzifikasi")
     stab_bobot.round(3).to_excel(w, sheet_name="Stabilitas_Bobot")
@@ -453,4 +570,7 @@ with pd.ExcelWriter("Hasil_Komparasi_Fuzzy.xlsx") as w:
     eval_df.round(3).to_excel(w, sheet_name="Evaluasi")
     rule_df.to_excel(w, sheet_name="Rule_Base_27", index=False)
     sens_df.to_excel(w, sheet_name="Sensitivitas", index=False)
+    validasi_bobot_df.round(3).to_excel(w, sheet_name="Validasi_Bobot_Pakar", index=False)
+    validasi_aturan_df.to_excel(w, sheet_name="Validasi_Aturan_Pakar", index=False)
+    tabel_9_df.to_excel(w, sheet_name="Peringkat_vs_Pakar")
 print("\nSelesai. File: Hasil_Komparasi_Fuzzy.xlsx + grafik_*.png")
