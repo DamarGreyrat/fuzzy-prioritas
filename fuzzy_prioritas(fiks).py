@@ -19,7 +19,7 @@ from scipy.stats import spearmanr, kendalltau
 FILE_PATH = "Kuisioner_Fuzzy_Jawaban_1.xlsx"
 
 # Bobot pembentuk aturan (Urgensi, Dampak, % Terdampak) -> jumlah = 1
-# Dari rata-rata alokasi 100 poin oleh 4 staf bagian akademik dan kehumasan: (37,5 ; 22,5 ; 40) / 100
+# Dari alokasi 100 poin oleh seorang staf Bagian Akademik dan Kehumasan: (37,5 ; 22,5 ; 40) / 100
 BOBOT = [0.375, 0.225, 0.40]
 BOBOT_PEMBANDING = [0.40, 0.40, 0.20]     # salah satu skenario pembanding sensitivitas bobot
 # Ambang indeks berbobot (0..2): rentang dibagi tiga sama besar
@@ -284,7 +284,7 @@ plt.axvline(infer_sugeno(r.urgensi, r.dampak, r.pct_terdampak), color="#16a34a",
 plt.axvline(infer_tsukamoto(r.urgensi, r.dampak, r.pct_terdampak), color="#d97706", ls=":",
             label=f"Tsukamoto {infer_tsukamoto(r.urgensi, r.dampak, r.pct_terdampak):.2f}")
 plt.title(f"Titik Defuzzifikasi - {top}"); plt.xlabel("Skor"); plt.ylabel("μ")
-plt.legend(); plt.grid(alpha=.3); plt.tight_layout()
+plt.legend(loc="upper left"); plt.grid(alpha=.3); plt.tight_layout()
 plt.savefig("grafik_3_defuzzifikasi.png", dpi=150); plt.show()
 
 # Permukaan kendali Mamdani pada % terdampak = 98% (Gambar 5 pada artikel)
